@@ -1,6 +1,6 @@
 # Notifications
 
-The shell is the notification daemon: `shell/plugins/notifications/Service.qml` hosts a Quickshell `NotificationServer` that claims `org.freedesktop.Notifications` on the session bus, so anything that speaks the freedesktop protocol (notify-send, libnotify apps, Chromium web apps) is drawn as a card in a deck at the top-right corner. The end-user view is in `manual/12-notices.md`.
+The shell is the notification daemon: `shell/plugins/notifications/Service.qml` hosts a Quickshell `NotificationServer` that claims `org.freedesktop.Notifications` on the session bus, so anything that speaks the freedesktop protocol (notify-send, libnotify apps, Chromium web apps) is drawn as a card in a deck at the top-right corner. The end-user view is in `manual/10-notices.md`.
 
 ## Files
 
@@ -32,14 +32,14 @@ The surface is one fixed-width `WlrLayer.Overlay` window per output (namespace `
 
 A card stays at least 5s (low), 8s (normal), or until dismissed (critical), stretched up to 30s by a longer `expire_timeout`. Its time pauses while the deck is open; a content update restarts it. Left-click activates; right-click, middle-click, or the close mark on hover dismisses.
 
-A click tries, in order: the card's `omarchy-exec-argv` command; the sender's `default` action; the sender's window by pid; a window showing the source (exact class, then for a site a browser window whose title names it); the site itself; the first link in the text; `omarchy-hyprland-focus-app` by app name. A sender answers its action by raising a window, which Hyprland only marks urgent, since the click landed on the shell and the sender has no input of its own to show for it; a window of the sender's (by pid, source or app name) that goes urgent within three seconds of an action is focused.
+A click tries, in order: the card's `omarchy-exec-argv` command; the sender's `default` action; the sender's window by pid; a window showing the source (exact class, then for a site a browser window whose title names it); the site itself; the first link in the text; `omarchy-hyprland-focus-app` by app name.
 
 ## Persistence
 
 The shell keeps its state in `~/.local/state/omarchy/notifications/` (0700), three JSON files it reads with `FileView` once at startup and rewrites whole:
 
 - `live.json`: the rows on screen, oldest first, put back after a shell restart with a 20s grace (critical ones still wait). At most 100.
-- `history.json`: closed rows, newest first, each with `closed_ts` and `closed_reason`. Capped at 100 entries and 24 hours. Rows whose reason is `silenced` were held back by Do Not Disturb; `fullscreen` marks rows held back while the target display had a fullscreen window.
+- `history.json`: closed rows, newest first, each with `closed_ts` and `closed_reason`. Capped at 100 entries and 24 hours. Rows whose reason is `silenced` were held back by Do Not Disturb.
 - `quiet.json`: `{ dnd }`.
 
 A card with the `transient` hint is never written to either file, as the hint asks: it is not put back after a restart and leaves no history when it closes. Its sender sends it again when it still applies, as `omarchy-migrate-notify` does at every login.
@@ -69,9 +69,9 @@ Images are decoded in the shell process like every other image it draws. A sende
 
 ## Silencing
 
-Do Not Disturb is a boolean in `quiet.json`, toggled via `omarchy-shell notifications toggleDnd` / `setDnd` / `isDnd`; `omarchy-toggle-notification-silencing` wraps the toggle. A true fullscreen window (`fullscreen` mode bit 2, not maximized) on the target display also silences incoming notifications on that display, without changing `doNotDisturb`, keeping gameplay uninterrupted and preserving direct scanout.
+Do Not Disturb is a boolean in `quiet.json`, toggled via `omarchy-shell notifications toggleDnd` / `setDnd` / `isDnd`; `omarchy-toggle-notification-silencing` wraps the toggle.
 
-Three kinds of notification get through Do Not Disturb and fullscreen silencing:
+Three kinds of notification get through Do Not Disturb:
 
 - `app_name` = `omarchy-action`: Omarchy's own confirmation toasts for something the user just did.
 - urgency critical *and* `app_name` = `notify-send`: bare-CLI emergency alerts. Critical alone is not enough, because chat apps use it to force visibility under their own app name.
@@ -217,7 +217,7 @@ Everything goes through the same sender contract, so the pieces are small:
   after `graphical-session.target`) waits for the server, then sends a
   critical toast whose click opens a terminal running `omarchy-migrate`,
   falling back to printing in the terminal if the hand-off fails.
-- **Memory watchdog** — `omarchy-memory-watch` (opt-in, via `omarchy-toggle-memory-watch`) samples `/proc/meminfo`, `/proc/pressure/memory` and app.slice's own `memory.pressure`. Two samples past the warning line (swap 50% with RAM 80%, RAM 90% with a 20% stall, or a 25% stall at any RAM use, since oomd's stall line has none; never swap alone, since oomd's swap line needs RAM past 90% too and pages stay in swap long after RAM frees up) send a critical toast naming the largest process group, at most every five minutes. systemd-oomd only kills whole units in app.slice, never the compositor or anything else in session.slice, and only once RAM and swap are both more than 90% used or app.slice's stall holds 60% for 10s. `omarchy-memory-oomd-kills` follows the user journal for the user manager's "systemd-oomd killed" message and sends a critical toast naming the app, from the snapshot the watcher took while memory was tight, and why, from the system journal when this user can read it. The watcher starts the follower again if it stops.
+- **Memory watchdog** — `omarchy-memory-watch` (opt-in, via `omarchy-toggle-memory-watch`) samples `/proc/meminfo`, `/proc/pressure/memory` and app.slice's own `memory.pressure`. Two samples past the warning line (swap 50% with RAM 80%, RAM 90% with a 20% stall, or a 25% stall at any RAM use, since oomd's stall line has none; never swap alone, since oomd's swap line needs RAM past 90% too and pages stay in swap long after RAM frees up) send a critical toast naming the largest process group, at most every five minutes. systemd-oomd only kills whole units in app.slice, never the compositor or anything else in session.slice, and only once RAM and swap are both more than 90% used or app.slice's stall holds 60% for 10s. `omarchy-memory-oomd-kills` follows the user journal for the user manager's "systemd-oomd killed" message and sends a critical toast naming the app, from the snapshot the watcher took while memory was tight, and why, from the system journal when this user can read it. The watcher starts the follower again if it stops. Its brake (swap 75% with RAM 85%, or RAM 97% with a 40% stall, on one sample; or a 40% stall at any RAM use held for three samples; never swap alone, for the same reasons) sends a critical toast when it pauses a process group, saying `omarchy memory resume` undoes it, unless the watcher is being stopped as it pauses (a TERM mid-brake): then only `watch.log` and `frozen.tsv` record the pause, and turning the watchdog off resumes it anyway. It pauses one group at a time, of at least 1 GiB (RSS plus swap, an approximate ranking that counts shared pages once per process), and nothing more while that one is still paused. A pause frees no memory; it only stops the climb. What `omarchy memory resume` let go of is left alone for five minutes.
 
 ## Reminders
 
