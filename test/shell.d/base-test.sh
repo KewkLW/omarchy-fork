@@ -466,6 +466,13 @@ find_omarchy_pkgs() {
   return 1
 }
 
+# Whether bubblewrap can make a sandbox here. Where unprivileged user
+# namespaces are off it fails with EPERM, and a sandboxed test has nothing to
+# run.
+bwrap_works() {
+  bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 --proc /proc --dev /dev --tmpfs /tmp /usr/bin/true 2>/dev/null
+}
+
 # Fake the hardware identity omarchy-hw-platform reads: a device tree under
 # $1/proc and a uname in $1/bin reporting the platform's CPU. Run the code under
 # test with OMARCHY_PROC_ROOT="$1/proc" and PATH="$1/bin:$ROOT/bin:...", so the
@@ -517,6 +524,18 @@ platform_root_copy() {
     chmod +x "$copy" || fail "copy $script for a fixture platform root"
   grep -qF -- "$fixture" "$copy" && ! grep -qF /usr/share/omarchy-platform "$copy" ||
     fail "$(basename -- "$script") reads the platform root from the fixture"
+}
+
+# Sets REPLY to monotonic milliseconds from /proc/uptime (CLOCK_BOOTTIME,
+# always an ASCII dot regardless of locale). Immune to NTP wall-clock steps
+# in freshly booted CI VMs, with zero subshell forks.
+read_monotonic_ms() {
+  local up
+  if read -r up _ 2>/dev/null </proc/uptime && [[ $up =~ ^[0-9]+\.[0-9]{2}$ ]]; then
+    REPLY=$((10#${up/./} * 10))
+  else
+    fail "read monotonic clock from /proc/uptime" "${up:-empty}"
+  fi
 }
 
 # How long this machine takes to start processes, as a percentage of the
