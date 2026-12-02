@@ -32,14 +32,14 @@ The surface is one fixed-width `WlrLayer.Overlay` window per output (namespace `
 
 A card stays at least 5s (low), 8s (normal), or until dismissed (critical), stretched up to 30s by a longer `expire_timeout`. Its time pauses while the deck is open; a content update restarts it. Left-click activates; right-click, middle-click, or the close mark on hover dismisses.
 
-A click tries, in order: the card's `omarchy-exec-argv` command; the sender's `default` action; the sender's window by pid; a window showing the source (exact class, then for a site a browser window whose title names it); the site itself; the first link in the text; `omarchy-hyprland-focus-app` by app name.
+A click tries, in order: the card's `omarchy-exec-argv` command; the sender's `default` action; the sender's window by pid; a window showing the source (exact class, then for a site a browser window whose title names it); the site itself; the first link in the text; `omarchy-hyprland-focus-app` by app name. A sender answers its action by raising a window, which Hyprland only marks urgent, since the click landed on the shell and the sender has no input of its own to show for it; a window of the sender's (by pid, source or app name) that goes urgent within three seconds of an action is focused.
 
 ## Persistence
 
 The shell keeps its state in `~/.local/state/omarchy/notifications/` (0700), three JSON files it reads with `FileView` once at startup and rewrites whole:
 
 - `live.json`: the rows on screen, oldest first, put back after a shell restart with a 20s grace (critical ones still wait). At most 100.
-- `history.json`: closed rows, newest first, each with `closed_ts` and `closed_reason`. Capped at 100 entries and 24 hours. Rows whose reason is `silenced` were held back by Do Not Disturb.
+- `history.json`: closed rows, newest first, each with `closed_ts` and `closed_reason`. Capped at 100 entries and 24 hours. Rows whose reason is `silenced` were held back by Do Not Disturb; `fullscreen` marks rows held back while the target display had a fullscreen window.
 - `quiet.json`: `{ dnd }`.
 
 A card with the `transient` hint is never written to either file, as the hint asks: it is not put back after a restart and leaves no history when it closes. Its sender sends it again when it still applies, as `omarchy-migrate-notify` does at every login.
@@ -59,6 +59,8 @@ Icons are resolved in the shell, the way the dock resolves its own, by each card
 3. The icon of a desktop entry matching the hint, source or app (`DesktopEntries.heuristicLookup`); for a site, only the browser's, since a fuzzy match on a domain label would put Google Contacts on `mail.google.com`.
 4. The glyph an Omarchy sender asked for, else the first letter of the source.
 
+When Qt's themed lookup misses a name, the card also checks the app library's file index, which refreshes when desktop entries change. This picks up newly installed app icons without restarting the shell, including names whose earlier lookup failed. The index contains app and device icons across installed themes and `/usr/share/pixmaps`; it is checked only when the active theme misses. Copying an icon file alone does not trigger a rescan. A missing name still falls through to the glyph or letter.
+
 An icon named `*-symbolic`, or a file under a `symbolic/` directory, is a one-colour mark and is tinted with the theme's text colour.
 
 A site's icon is never fetched: the site name comes from the notification body and a browser is recognised by its self-asserted app name, so fetching would let any sender make the host contact a server of its choosing.
@@ -67,9 +69,9 @@ Images are decoded in the shell process like every other image it draws. A sende
 
 ## Silencing
 
-Do Not Disturb is a boolean in `quiet.json`, toggled via `omarchy-shell notifications toggleDnd` / `setDnd` / `isDnd`; `omarchy-toggle-notification-silencing` wraps the toggle.
+Do Not Disturb is a boolean in `quiet.json`, toggled via `omarchy-shell notifications toggleDnd` / `setDnd` / `isDnd`; `omarchy-toggle-notification-silencing` wraps the toggle. A true fullscreen window (`fullscreen` mode bit 2, not maximized) on the target display also silences incoming notifications on that display, without changing `doNotDisturb`, keeping gameplay uninterrupted and preserving direct scanout.
 
-Three kinds of notification get through Do Not Disturb:
+Three kinds of notification get through Do Not Disturb and fullscreen silencing:
 
 - `app_name` = `omarchy-action`: Omarchy's own confirmation toasts for something the user just did.
 - urgency critical *and* `app_name` = `notify-send`: bare-CLI emergency alerts. Critical alone is not enough, because chat apps use it to force visibility under their own app name.
@@ -205,12 +207,7 @@ The `notifications` IPC target also answers `ping` (used by `omarchy-notificatio
 Everything goes through the same sender contract, so the pieces are small:
 
 - **Low battery** — `omarchy-battery-low` sends a normal toast that expires after 30 seconds (paused, like any card, while the deck is open) and runs the `battery-low` hook. Not critical: a critical toast never expires and comes back on every shell start, so the warning would outlive the charger going in. As an `omarchy-action` toast it still gets through Do Not Disturb.
-- **Crash capture** — `omarchy-crash-watch` follows the systemd-coredump
-  journal stream and announces each crashed program (deduped per minute) as a
-  critical toast whose click runs `omarchy-agent-crash` (via `--exec`, so a
-  hostile process name stays a discrete argument). It waits for the
-  server first: a shell crash takes the notification server down with it, and
-  that crash is the one most worth reporting.
+- **Crash capture** — `omarchy-crash-watch` follows the systemd-coredump journal stream and announces each crashed program (deduped per minute) as a critical toast whose click runs `omarchy-agent-crash` (via `--exec`, so a hostile process name stays a discrete argument). It waits for the server first: a shell crash takes the notification server down with it, and that crash is the one most worth reporting. A diagnosis runs with `OMARCHY_CRASH_DIAGNOSIS=<pid>:<start>` in its environment, inherited by what is started directly from the agent's terminal (a nested `omarchy agent` launch included), though not by a program started in a `systemd-run` unit of its own (as `omarchy-launch-browser` starts a browser), nor by anything an agent runs from a background service rather than from its terminal. For `OMARCHY_CRASH_DIAGNOSIS_MAX_SECONDS` (an hour) from the start, a crash carrying it is announced without the diagnose action. The diagnosed program is also stamped, one line per diagnosis, under `~/.local/state/omarchy/crash-diagnosis`, and its crashes are announced without the action for `OMARCHY_CRASH_DIAGNOSIS_COOLDOWN_SECONDS` (ten minutes), then for as long as a process still carries that diagnosis's marker, up to the hour, so one diagnosis never chains another. A click on an older toast for a program held this way says so and offers `omarchy agent crash --again` to start another anyway.
 - **Pending migrations** — `omarchy-migrate-notify` (from its user service
   after `graphical-session.target`) waits for the server, then sends a
   critical toast whose click opens a terminal running `omarchy-migrate`,
